@@ -992,7 +992,7 @@
   }
 
   function loan(name, kind, balance, apr, minPay) {
-    return { id: nid("l"), name: name || "", kind: kind === "private" || kind === "federal" ? kind : "other", balance: Math.max(0, Number(balance) || 0), apr: Math.max(0, Number(apr) || 0), minPay: Math.max(0, Number(minPay) || 0) };
+    return { id: nid("l"), name: name || "", kind: kind === "private" || kind === "federal" ? kind : "other", balance: posNum(balance), apr: posNum(apr, 40), minPay: posNum(minPay) };
   }
 
   function defaultQuickSpend() {
@@ -1075,18 +1075,25 @@
   }
 
   function numOrNull(v, min, max) {
-    if (v === null || v === undefined || v === "") return null;
+    if (v === null || v === undefined || typeof v === "boolean") return null;
+    if (typeof v === "string" && v.trim() === "") return null;
     const n = Number(v);
     return Number.isFinite(n) ? clamp(n, min, max) : null;
+  }
+
+  function posNum(v, max) {
+    const n = numOrNull(v, 0, max);
+    return n === null ? 0 : n;
   }
 
   function cleanSettings(s) {
     const validSplits = ["separate", "income", "even", "custom"];
     const split = s && validSplits.indexOf(s.split) !== -1 ? s.split : "separate";
-    const rawCustom = s && Number.isFinite(Number(s.customSplitYou)) ? Math.round(Number(s.customSplitYou)) : 50;
+    const parsedCustom = s ? numOrNull(s.customSplitYou, 0, 100) : null;
+    const rawCustom = parsedCustom !== null ? Math.round(parsedCustom) : 50;
     return {
       split: split,
-      customSplitYou: Math.max(0, Math.min(100, rawCustom)),
+      customSplitYou: rawCustom,
       checklistMode: !!(s && s.checklistMode),
       quickSpendMode: !!(s && s.quickSpendMode),
     };
@@ -1171,9 +1178,9 @@
           id: id,
           name: typeof l.name === "string" ? l.name : "",
           kind: l.kind === "private" || l.kind === "federal" ? l.kind : "other",
-          balance: Math.max(0, Number(l.balance) || 0),
-          apr: Math.max(0, Math.min(40, Number(l.apr) || 0)),
-          minPay: Math.max(0, Number(l.minPay) || 0),
+          balance: posNum(l.balance),
+          apr: posNum(l.apr, 40),
+          minPay: posNum(l.minPay),
         });
       });
       seedSeq(loans);
@@ -1213,9 +1220,9 @@
         goals.push({
           id: id,
           name: typeof g.name === "string" ? g.name : "",
-          current: Math.max(0, Number(g.current) || 0),
-          target: Math.max(0, Number(g.target) || 0),
-          monthly: Math.max(0, Number(g.monthly) || 0),
+          current: posNum(g.current),
+          target: posNum(g.target),
+          monthly: posNum(g.monthly),
         });
       });
       seedSeq(goals);
@@ -1232,7 +1239,7 @@
         snaps.push({ date: sn.date.slice(0, 10), netWorth: v });
       });
     }
-    const ret = Number(raw.returnPct);
+    const ret = numOrNull(raw.returnPct, 0, 15);
     const qs = [];
     if (Array.isArray(raw.quickSpend)) {
       raw.quickSpend.forEach(function (b, idx) {
@@ -1240,8 +1247,8 @@
         qs.push({
           id: typeof b.id === "string" && b.id ? b.id : "q" + (idx + 1),
           name: typeof b.name === "string" ? b.name : "Category",
-          budget: Math.max(0, Number(b.budget) || 0),
-          spent: Math.max(0, Number(b.spent) || 0),
+          budget: posNum(b.budget),
+          spent: posNum(b.spent),
         });
       });
     } else {
@@ -1251,7 +1258,7 @@
       goals: goals,
       accounts: { you: accYou, partner: accPartner },
       snapshots: snaps.slice(-24),
-      returnPct: Number.isFinite(ret) ? Math.max(0, Math.min(15, ret)) : 7.5,
+      returnPct: ret !== null ? ret : 7.5,
       quickSpend: qs,
     };
   }
@@ -1349,12 +1356,17 @@
 
   // ---- Shareable URL hash encoding ------------------------------------------
 
+  const TEXT_ENC = new TextEncoder();
+  const TEXT_DEC = new TextDecoder();
+
   function encodeShare(obj) {
     const json = JSON.stringify(obj);
-    const bytes = new TextEncoder().encode(json);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const bytes = TEXT_ENC.encode(json);
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += 8192) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+    }
+    return btoa(chunks.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
   function decodeShare(str) {
@@ -1364,7 +1376,7 @@
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const json = new TextDecoder().decode(bytes);
+      const json = TEXT_DEC.decode(bytes);
       return fromStored(JSON.parse(json));
     } catch (e) { return null; }
   }
@@ -1444,11 +1456,22 @@
 
   // ---- Math & Summaries -----------------------------------------------------
 
+  const USD_FMT = [
+    new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 }),
+    new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  ];
+  const DEC_FMT_0 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const DEC_FMT_2 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const MON_FMT = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric" });
+
   function fmt(n, digits) {
     const value = Number.isFinite(n) ? n : 0;
     const d = digits === undefined ? 2 : digits;
-    const text = Math.abs(value).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: d, maximumFractionDigits: d });
-    return (value < 0 && Math.abs(value) >= 0.5 * Math.pow(10, -d) ? MINUS : "") + text;
+    const abs = Math.abs(value);
+    const f = USD_FMT[d];
+    const text = f ? f.format(abs) : abs.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: d, maximumFractionDigits: d });
+    return (value < 0 && abs >= 0.5 * Math.pow(10, -d) ? MINUS : "") + text;
   }
   function fmtCompact(n) {
     const value = Number.isFinite(n) ? n : 0;
@@ -1475,35 +1498,33 @@
     return [x, 100 - x];
   }
   function monthlyOf(amount, cadence) {
-    const n = Math.max(0, Number(amount) || 0);
+    const n = posNum(amount);
     if (cadence === "weekly") return (n * 52) / 12;
     if (cadence === "yearly") return n / 12;
     return n;
   }
   function personWageYearly(person) {
-    const net = Math.max(0, Number(person.income.payNet) || 0);
+    const net = posNum(person.income.payNet);
     const periods = PAY_CADENCE_PERIODS[person.income.payCadence] || 52;
     return net * periods;
   }
   function personMonthlyIncome(person) {
-    const side = Math.max(0, Number(person.income.supplementalMonthly) || 0);
-    return personWageYearly(person) / 12 + side;
+    return personWageYearly(person) / 12 + posNum(person.income.supplementalMonthly);
   }
   function personYearlyIncome(person) {
-    const side = Math.max(0, Number(person.income.supplementalMonthly) || 0);
-    return personWageYearly(person) + side * 12;
+    return personWageYearly(person) + posNum(person.income.supplementalMonthly) * 12;
   }
   function grossWeekly(person) {
-    const w = Number(person.income.hourlyWage);
-    const h = Number(person.income.hoursPerWeek);
+    const w = numOrNull(person.income.hourlyWage, 0);
+    const h = numOrNull(person.income.hoursPerWeek, 0, 168);
     if (!(w > 0) || !(h > 0)) return null;
     return w * h;
   }
   function yearly401kParts(person) {
     const gross = grossWeekly(person);
     if (gross === null) return { emp: 0, match: 0, total: 0 };
-    const empPct = Math.max(0, Number(person.income.contrib401kPct) || 0);
-    const matchPct = Math.max(0, Number(person.income.employerMatchPct) || 0);
+    const empPct = posNum(person.income.contrib401kPct, 100);
+    const matchPct = posNum(person.income.employerMatchPct, 100);
     const emp = gross * 52 * (empPct / 100);
     const match = gross * 52 * (matchPct / 100);
     return { emp: emp, match: match, total: emp + match };
@@ -1551,7 +1572,7 @@
     if (!Number.isFinite(n)) return "";
     if (blankZero && n === 0) return "";
     if (plain) return String(n);
-    const digits = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+    const digits = (Number.isInteger(n) ? DEC_FMT_0 : DEC_FMT_2).format(Math.abs(n));
     return (n < 0 ? MINUS : "") + "$" + digits;
   }
   function parseNum(raw, min, max) {
@@ -1562,11 +1583,14 @@
   }
 
   function futureValue(present, monthlyAdd, annualRatePct, years) {
-    const r = (annualRatePct / 100) / 12;
-    const n = years * 12;
-    if (r === 0) return present + monthlyAdd * n;
+    const p = Number.isFinite(present) ? present : 0;
+    const m = Number.isFinite(monthlyAdd) ? monthlyAdd : 0;
+    const y = Number.isFinite(years) && years > 0 ? years : 0;
+    const r = Number.isFinite(annualRatePct) ? (annualRatePct / 100) / 12 : 0;
+    const n = y * 12;
+    if (r === 0 || n === 0) return p + m * n;
     const factor = Math.pow(1 + r, n);
-    return present * factor + monthlyAdd * ((factor - 1) / r);
+    return p * factor + m * ((factor - 1) / r);
   }
 
 
@@ -1576,62 +1600,89 @@
     return null;
   }
 
+  function addMonthsLabel(months) {
+    const now = new Date();
+    return MON_FMT.format(new Date(now.getFullYear(), now.getMonth() + months, 1));
+  }
+
   function simulateDebtPayoff(loans, extraMonthly, strategy) {
-    const active = loans.filter(function (l) { return l.balance > 0; }).map(function (l) {
-      return { id: l.id, balance: l.balance, apr: l.apr, minPay: Math.max(l.minPay, 1) };
-    });
+    const active = [];
+    for (let i = 0; loans && i < loans.length; i++) {
+      const l = loans[i];
+      const bal = posNum(l && l.balance);
+      if (bal > 0) active.push({ balance: bal, rate: (posNum(l.apr, 40) / 100) / 12, minPay: Math.max(posNum(l.minPay), 1) });
+    }
     if (!active.length) return { months: 0, totalInterest: 0, dateStr: "Debt-free!" };
+    const isSnowball = strategy === "snowball";
+    const extra = posNum(extraMonthly);
     let months = 0;
     let totalInterest = 0;
+    let retiredMinPay = 0;
     const maxMonths = 480; // 40-year safety cap
-    while (months < maxMonths) {
+    while (months < maxMonths && active.length > 0) {
       let rem = 0;
       for (let i = 0; i < active.length; i++) rem += active[i].balance;
       if (rem <= 0.01) break;
       months += 1;
-      // Accrue monthly interest
-      let freed = Math.max(0, Number(extraMonthly) || 0);
+      let freed = extra + retiredMinPay;
+      let write = 0;
       for (let i = 0; i < active.length; i++) {
         const l = active[i];
-        if (l.balance <= 0) { freed += l.minPay; continue; }
-        const interest = l.balance * ((l.apr / 100) / 12);
+        const interest = l.balance * l.rate;
         totalInterest += interest;
         l.balance += interest;
-        const pay = Math.min(l.balance, l.minPay);
+        const pay = l.balance < l.minPay ? l.balance : l.minPay;
         l.balance -= pay;
-        if (l.balance <= 0.01) { freed += (l.minPay - pay); l.balance = 0; }
-      }
-      // Apply snowball/avalanche surplus to priority loan
-      if (freed > 0) {
-        const alive = active.filter(function (l) { return l.balance > 0; });
-        alive.sort(function (a, b) {
-          if (strategy === "snowball") return a.balance - b.balance || b.apr - a.apr;
-          return b.apr - a.apr || a.balance - b.balance;
-        });
-        for (let i = 0; i < alive.length && freed > 0; i++) {
-          const pay = Math.min(alive[i].balance, freed);
-          alive[i].balance -= pay;
-          freed -= pay;
-          if (alive[i].balance <= 0.01) alive[i].balance = 0;
+        if (l.balance <= 0.01) {
+          freed += (l.minPay - pay);
+          retiredMinPay += l.minPay;
+        } else {
+          active[write++] = l;
         }
+      }
+      active.length = write;
+      if (freed > 0 && active.length > 0) {
+        // Insertion sort (tiny N, stays nearly sorted across months)
+        for (let i = 1; i < active.length; i++) {
+          const cur = active[i];
+          let j = i - 1;
+          while (j >= 0) {
+            const cmp = isSnowball
+              ? (cur.balance - active[j].balance || active[j].rate - cur.rate)
+              : (active[j].rate - cur.rate || cur.balance - active[j].balance);
+            if (cmp < 0) { active[j + 1] = active[j]; j -= 1; }
+            else break;
+          }
+          active[j + 1] = cur;
+        }
+        let w2 = 0;
+        for (let i = 0; i < active.length; i++) {
+          const l = active[i];
+          if (freed > 0) {
+            const pay = l.balance < freed ? l.balance : freed;
+            l.balance -= pay;
+            freed -= pay;
+          }
+          if (l.balance <= 0.01) retiredMinPay += l.minPay;
+          else active[w2++] = l;
+        }
+        active.length = w2;
       }
     }
     if (months >= maxMonths) return { months: maxMonths, totalInterest: totalInterest, dateStr: "40+ yrs (raise payment)" };
-    const d = new Date();
-    d.setMonth(d.getMonth() + months);
-    const mon = d.toLocaleString("en-US", { month: "short", year: "numeric" });
-    return { months: months, totalInterest: totalInterest, dateStr: mon + " (" + months + " mo)" };
+    return { months: months, totalInterest: totalInterest, dateStr: addMonthsLabel(months) + " (" + months + " mo)" };
   }
 
   function goalETA(g) {
-    const rem = Math.max(0, (Number(g.target) || 0) - (Number(g.current) || 0));
-    if (rem <= 0 && g.target > 0) return "Funded!";
-    if (!(g.target > 0)) return "Set a target";
-    if (!(g.monthly > 0)) return "Add monthly amount";
-    const months = Math.ceil(rem / g.monthly);
-    const d = new Date();
-    d.setMonth(d.getMonth() + months);
-    const mon = d.toLocaleString("en-US", { month: "short", year: "numeric" });
+    const target = posNum(g && g.target);
+    const current = posNum(g && g.current);
+    const monthly = posNum(g && g.monthly);
+    const rem = Math.max(0, target - current);
+    if (rem <= 0 && target > 0) return "Funded!";
+    if (!(target > 0)) return "Set a target";
+    if (!(monthly > 0)) return "Add monthly amount";
+    const months = Math.ceil(rem / monthly);
+    const mon = addMonthsLabel(months);
     return months <= 1 ? "Next month (" + mon + ")" : months + " mo · " + mon;
   }
 
@@ -3285,7 +3336,7 @@
   function exportCSV() {
     function cell(v) {
       const s = String(v == null ? "" : v);
-      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
     const rows = [["Name", "Type", "Category", "Paid By", "Amount", "Cadence", "Monthly Equivalent", "Due Day", "Paid", "Note"]];
     state.items.forEach(function (it) {
