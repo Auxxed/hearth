@@ -7,12 +7,12 @@ I built this so two people can plan a household without a bank login or an accou
 The pictures are a fresh open of the app, phone-sized, with the built-in starter data. The names are You and Partner. The bills are still $0. The Future tab shows the four placeholder goals that ship with the page.
 
 <p>
-  <img src="screenshots/together.png" alt="Together view. Left over is $0, and the starter bills are still empty." width="240">
-  <img src="screenshots/you.png" alt="You tab, with household bills for rent, utilities, and internet." width="240">
+  <img src="docs/screenshots/together.png" alt="Together view. Left over is $0, and the starter bills are still empty." width="240">
+  <img src="docs/screenshots/you.png" alt="You tab, with household bills for rent, utilities, and internet." width="240">
 </p>
 <p>
-  <img src="screenshots/people.png" alt="You and Partner cards, both at $0, and the split section underneath." width="240">
-  <img src="screenshots/future.png" alt="Future tab with the starter savings goals." width="240">
+  <img src="docs/screenshots/people.png" alt="You and Partner cards, both at $0, and the split section underneath." width="240">
+  <img src="docs/screenshots/future.png" alt="Future tab with the starter savings goals." width="240">
 </p>
 
 This is a planning scratchpad, not financial, tax, or investment advice.
