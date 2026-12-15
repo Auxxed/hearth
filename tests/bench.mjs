@@ -14,7 +14,7 @@ export function loadHearth() {
     globalThis.__HEARTH__ = {
       state, defaultLedger, cleanSettings, cleanPerson, cleanItems, cleanAccount, cleanFuture,
       fromStored, fromLegacy, encodeShare, decodeShare, fmt, fmtCompact, fmtShortK, ordinal,
-      pctPair, monthlyOf, personMonthlyIncome, personYearlyIncome, yearly401kParts, parseCheckList,
+      pctPair, monthlyOf, personMonthlyIncome, personYearlyIncome, grossYearly, periodGross, yearly401kParts, parseCheckList,
       fieldText, parseNum, futureValue, simulateDebtPayoff, goalETA, summarize, numOrNull, clamp
     };
   `
