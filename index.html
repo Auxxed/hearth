@@ -909,13 +909,14 @@
   "use strict";
 
   // ---------------------------------------------------------------------------
-  // Hearth v2.5.0 — Schema v9 (Hourly or salary income per person)
+  // Hearth v2.6.0 — Schema v10 (Salary take-home estimate with editable tax %)
   // ---------------------------------------------------------------------------
   const KEY = "hearth-ledger-v1";
   const LEGACY_KEY = "money-tracker-state";
   const BACKUP_KEY = "hearth-last-backup";
   const THEME_KEY = "hearth-theme";
-  const SCHEMA = 9;
+  const SCHEMA = 10;
+  const DEFAULT_EST_TAX_PCT = 22;
 
   const CATEGORY_LABEL = {
     housing: "Housing",
@@ -1045,12 +1046,12 @@
         you: {
           id: "you",
           name: "You",
-          income: { payBasis: "hourly", hourlyWage: null, hoursPerWeek: null, annualSalary: null, payCadence: "biweekly", payNet: null, contrib401kPct: null, employerMatchPct: null, supplementalMonthly: null },
+          income: { payBasis: "hourly", hourlyWage: null, hoursPerWeek: null, annualSalary: null, estTaxPct: null, payCadence: "biweekly", payNet: null, contrib401kPct: null, employerMatchPct: null, supplementalMonthly: null },
         },
         partner: {
           id: "partner",
           name: "Partner",
-          income: { payBasis: "hourly", hourlyWage: null, hoursPerWeek: null, annualSalary: null, payCadence: "biweekly", payNet: null, contrib401kPct: null, employerMatchPct: null, supplementalMonthly: null },
+          income: { payBasis: "hourly", hourlyWage: null, hoursPerWeek: null, annualSalary: null, estTaxPct: null, payCadence: "biweekly", payNet: null, contrib401kPct: null, employerMatchPct: null, supplementalMonthly: null },
         },
       },
       items: [
@@ -1113,6 +1114,7 @@
         hourlyWage: numOrNull(inc.hourlyWage, 0),
         hoursPerWeek: numOrNull(inc.hoursPerWeek, 0, 168),
         annualSalary: numOrNull(inc.annualSalary, 0),
+        estTaxPct: numOrNull(inc.estTaxPct, 0, 100),
         payCadence: cadence,
         payNet: numOrNull(rawPayNet, 0),
         contrib401kPct: numOrNull(inc.contrib401kPct, 0, 100),
@@ -1507,10 +1509,32 @@
     if (cadence === "yearly") return n / 12;
     return n;
   }
+  function effectiveEstTaxPct(person) {
+    const inc = person && person.income;
+    if (!inc) return DEFAULT_EST_TAX_PCT;
+    const v = numOrNull(inc.estTaxPct, 0, 100);
+    return v !== null ? v : DEFAULT_EST_TAX_PCT;
+  }
+  function isEstimatedSalary(person) {
+    const inc = person && person.income;
+    if (!inc || inc.payBasis !== "salary") return false;
+    if (posNum(inc.payNet) > 0) return false;
+    return grossYearly(person) !== null;
+  }
   function personWageYearly(person) {
-    const net = posNum(person.income.payNet);
-    const periods = PAY_CADENCE_PERIODS[person.income.payCadence] || 52;
-    return net * periods;
+    const inc = person && person.income;
+    if (!inc) return 0;
+    const net = posNum(inc.payNet);
+    const periods = PAY_CADENCE_PERIODS[inc.payCadence] || 52;
+    if (net > 0) return net * periods;
+    if (inc.payBasis === "salary") {
+      const yearly = grossYearly(person);
+      if (yearly !== null) {
+        const keepPct = Math.max(0, 100 - effectiveEstTaxPct(person) - posNum(inc.contrib401kPct, 100));
+        return yearly * (keepPct / 100);
+      }
+    }
+    return 0;
   }
   function personMonthlyIncome(person) {
     return personWageYearly(person) / 12 + posNum(person.income.supplementalMonthly);
@@ -1552,10 +1576,10 @@
     return { emp: emp, match: match, total: emp + match };
   }
   function incomeFieldOrder(person) {
-    const head = person && person.income && person.income.payBasis === "salary"
-      ? ["annualSalary"]
-      : ["hourlyWage", "hoursPerWeek"];
-    return head.concat(["payNet", "contrib401kPct", "employerMatchPct", "supplementalMonthly"]);
+    if (person && person.income && person.income.payBasis === "salary") {
+      return ["annualSalary", "payNet", "estTaxPct", "contrib401kPct", "employerMatchPct", "supplementalMonthly"];
+    }
+    return ["hourlyWage", "hoursPerWeek", "payNet", "contrib401kPct", "employerMatchPct", "supplementalMonthly"];
   }
   function yearly401k(person) {
     return yearly401kParts(person).total;
@@ -2135,6 +2159,7 @@
   function cashHTML(s) {
     const hh = s.household;
     const max = Math.max(hh.incomeMonthly, hh.expenseMonthly, 1);
+    const anyEst = isEstimatedSalary(state.people.you) || isEstimatedSalary(state.people.partner);
     function flow(label, amount, tone) {
       const w = amount > 0 ? Math.max((amount / max) * 100, 3) : 0;
       return '<div class="flow"><div class="flow-head"><span class="muted">' + label + '</span><span class="tabular">' + fmt(amount) + '</span></div>' +
@@ -2142,17 +2167,19 @@
     }
     return '<section aria-labelledby="cash-h"><h2 id="cash-h">Cash flow</h2>' +
       flow("In", hh.incomeMonthly, "in") + flow("Out", hh.expenseMonthly, "out") +
-      '<p class="hint">Paychecks ' + fmtCompact(hh.wageMonthly) + (hh.sideMonthly > 0 ? " · side income " + fmtCompact(hh.sideMonthly) : "") + '</p>' +
+      '<p class="hint">Paychecks ' + fmtCompact(hh.wageMonthly) + (hh.sideMonthly > 0 ? " · side income " + fmtCompact(hh.sideMonthly) : "") +
+        (anyEst ? " · includes salary estimate" : "") + '</p>' +
       mixHTML(s) + '</section>';
   }
 
   function peopleHTML(s) {
     function card(t) {
       const pos = t.netMonthly >= 0;
+      const est = isEstimatedSalary(state.people[t.id]);
       return '<button type="button" class="person-card ' + t.id + '" data-act="view" data-view="' + t.id + '" data-fk="card-' + t.id + '">' +
         '<span class="name-row"><span class="dot dot-' + t.id + '"></span><strong>' + esc(t.name) + '</strong>' + iconChevron() + '</span>' +
         '<span class="mini">' +
-          '<span>In</span><span>' + fmt(t.incomeMonthly) + '</span>' +
+          '<span>' + (est ? "In (est.)" : "In") + '</span><span>' + fmt(t.incomeMonthly) + '</span>' +
           '<span>Out</span><span>' + fmt(t.expenseMonthly) + '</span>' +
           '<span class="sub">of that, household bills</span><span class="sub">' + fmt(t.householdBillsMonthly) + '</span>' +
           '<span class="net">Net</span><span class="net ' + (pos ? "c-pos" : "c-neg") + '">' + fmt(t.netMonthly) + '</span>' +
@@ -2351,12 +2378,36 @@
     return "From hourly wage, hours, and contribution rate — counted on top of take-home.";
   }
 
+  function payNetSubText(person) {
+    const inc = person && person.income;
+    if (!inc || inc.payBasis !== "salary") return "after tax & 401(k)";
+    if (isEstimatedSalary(person)) return "estimated from salary — enter actual check anytime";
+    if (posNum(inc.payNet) > 0) return "after tax & 401(k) — clear to estimate from salary";
+    return "optional — leave blank to estimate from salary";
+  }
+
+  function estTaxSubText(person) {
+    const inc = person && person.income;
+    if (inc && posNum(inc.payNet) > 0) return "not used while take-home is entered";
+    return "default " + DEFAULT_EST_TAX_PCT + "% — taxes & deductions while take-home is blank";
+  }
+
+  function payNetPlaceholderText(person) {
+    if (!isEstimatedSalary(person)) return "$0";
+    const periods = PAY_CADENCE_PERIODS[person.income.payCadence] || 52;
+    const perCheck = Math.round((personWageYearly(person) / periods) * 100) / 100;
+    return fieldText(perCheck, false, false) || "$0";
+  }
+
   function grossText(person) {
     const k = yearly401kParts(person);
     const parts = [];
     if (person.income.payBasis === "salary") {
       const salary = grossYearly(person);
       if (salary !== null) parts.push("Gross " + fmtCompact(salary) + " / yr");
+      if (isEstimatedSalary(person)) {
+        parts.push("Est. take-home " + fmtCompact(personWageYearly(person) / 12) + " / mo (" + effectiveEstTaxPct(person) + "% tax)");
+      }
     } else {
       const gross = grossWeekly(person);
       if (gross !== null) parts.push("Gross " + fmt(gross) + " / wk");
@@ -2374,9 +2425,11 @@
 
   function paystubBreakdownHTML(person) {
     const periods = PAY_CADENCE_PERIODS[person.income.payCadence] || 52;
-    const netPerPeriod = Math.max(0, Number(person.income.payNet) || 0);
+    const actualNet = posNum(person.income.payNet);
+    const estimated = isEstimatedSalary(person);
     const grossPerPeriod = periodGross(person);
-    if (grossPerPeriod === null || !(netPerPeriod > 0)) return "";
+    const netPerPeriod = actualNet > 0 ? actualNet : (estimated ? personWageYearly(person) / periods : 0);
+    if (grossPerPeriod === null || (!(netPerPeriod > 0) && !estimated)) return "";
     const kEmpPerPeriod = yearly401kParts(person).emp / periods;
     const taxEst = Math.max(0, grossPerPeriod - netPerPeriod - kEmpPerPeriod);
     const denom = Math.max(grossPerPeriod, netPerPeriod + kEmpPerPeriod);
@@ -2386,14 +2439,14 @@
     const taxPct = Math.max(0, 100 - netPct - kPct);
     const labelMap = { weekly: "per week", biweekly: "per biweekly check", semimonthly: "per paycheck", monthly: "per month" };
     return '<div class="pay-break">' +
-      '<div class="pay-break-top"><span>Paystub breakdown (' + (labelMap[person.income.payCadence] || "per check") + ')</span><strong>Gross ' + fmt(grossPerPeriod) + '</strong></div>' +
+      '<div class="pay-break-top"><span>' + (estimated ? "Estimated paystub" : "Paystub breakdown") + ' (' + (labelMap[person.income.payCadence] || "per check") + ')</span><strong>Gross ' + fmt(grossPerPeriod) + '</strong></div>' +
       '<div class="pay-bar" aria-hidden="true">' +
         (netPerPeriod > 0 ? '<span class="pb-net" style="flex-grow:' + netPerPeriod + '"></span>' : "") +
         (kEmpPerPeriod > 0 ? '<span class="pb-401k" style="flex-grow:' + kEmpPerPeriod + '"></span>' : "") +
         (taxEst > 0 ? '<span class="pb-tax" style="flex-grow:' + taxEst + '"></span>' : "") +
       '</div>' +
       '<div class="pay-legend">' +
-        '<span><i class="mix-dot pb-net"></i>Net ' + fmt(netPerPeriod) + ' (' + netPct + '%)</span>' +
+        '<span><i class="mix-dot pb-net"></i>' + (estimated ? "Est. net " : "Net ") + fmt(netPerPeriod) + ' (' + netPct + '%)</span>' +
         (kEmpPerPeriod > 0 ? '<span><i class="mix-dot pb-401k"></i>401(k) ' + fmt(kEmpPerPeriod) + ' (' + kPct + '%)</span>' : "") +
         (taxEst > 0 ? '<span><i class="mix-dot pb-tax"></i>Taxes & other ' + fmt(taxEst) + ' (' + taxPct + '%)</span>' : "") +
       '</div></div>';
@@ -2405,11 +2458,12 @@
     const cls = [];
     if (o.wide) cls.push("wide");
     if (shown.length >= 10) cls.push("long");
+    const placeholder = o.placeholder !== undefined ? o.placeholder : (o.plain ? "0" : "$0");
     return '<input type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false"' +
       (cls.length ? ' class="' + cls.join(" ") + '"' : "") +
       ' enterkeyhint="' + (o.enter || "done") + '" id="f-' + bind + '" data-money="' + (o.plain ? "plain" : "money") + '"' +
       (o.blankZero ? ' data-blank-zero="1"' : "") + ' data-bind="' + bind + '" data-fk="' + bind + '"' +
-      ' aria-label="' + esc(aria) + '" placeholder="' + (o.plain ? "0" : "$0") + '" value="' + esc(shown) + '" />';
+      ' aria-label="' + esc(aria) + '" placeholder="' + esc(placeholder) + '" value="' + esc(shown) + '" />';
   }
 
   function rowMeta(it) {
@@ -2518,16 +2572,16 @@
     const shared = state.items.filter(function (it) { return it.owner === "shared"; });
     function incRow(field, label, sub, o) {
       const bind = "inc-" + pid + "-" + field;
-      return '<label class="row" for="f-' + bind + '"><span class="rl">' + label + (sub ? '<small>' + esc(sub) + '</small>' : "") + '</span>' +
+      return '<label class="row" for="f-' + bind + '"><span class="rl">' + label + (sub ? '<small' + (o.subLive ? ' data-live="' + o.subLive + '"' : "") + '>' + esc(sub) + '</small>' : "") + '</span>' +
         '<span class="money">' +
-        moneyInput(bind, inc[field], label, { plain: o.plain, enter: o.enter, wide: o.wide }) +
+        moneyInput(bind, inc[field], label, { plain: o.plain, enter: o.enter, wide: o.wide, placeholder: o.placeholder }) +
         (o.suffix ? '<span class="affix">' + o.suffix + '</span>' : "") + '</span></label>';
     }
     const salaryMode = inc.payBasis === "salary";
     const payBasisRow = '<div class="cad-row"><span class="fl" id="l-paybasis-' + pid + '">Pay type</span>' +
       segHTML("paybasis", [["hourly", "Hourly"], ["salary", "Salary"]], salaryMode ? "salary" : "hourly", pid, "l-paybasis-" + pid) + '</div>';
     const basisFields = salaryMode
-      ? incRow("annualSalary", "Annual salary", "before tax — used for 401(k) estimate", { enter: "next", wide: true })
+      ? incRow("annualSalary", "Annual salary", "before tax — used for take-home & 401(k)", { enter: "next", wide: true })
       : incRow("hourlyWage", "Hourly wage", "optional — used for 401(k) estimate", { enter: "next" }) +
         incRow("hoursPerWeek", "Hours per week", "", { plain: true, enter: "next" });
     const payCadenceRow = '<div class="cad-row"><span class="fl" id="l-paycad-' + pid + '">Pay schedule</span>' +
@@ -2558,14 +2612,17 @@
         '<button type="button" class="collapse-btn" data-act="toggle-income">' + (state.incomeCollapsed ? "Edit income" : "Hide income") + '</button></div>' +
         (state.incomeCollapsed
           ? '<button type="button" class="income-summary-bar" data-act="toggle-income">' +
-              '<span>Take-home <strong>' + fmtCompact(t.incomeMonthly) + ' / mo</strong></span>' +
+              '<span>' + (isEstimatedSalary(person) ? "Est. take-home " : "Take-home ") + '<strong>' + fmtCompact(t.incomeMonthly) + ' / mo</strong></span>' +
               '<span class="muted">' + (yearly401k(person) > 0 ? '401(k) ' + fmtCompact(yearly401k(person) / 12) + '/mo' : 'Tap to edit') + '</span>' +
             '</button></section>'
           : '<div class="card rows">' +
           payBasisRow +
           basisFields +
           payCadenceRow +
-          incRow("payNet", PAY_CADENCE_TITLE[inc.payCadence] || "Take-home pay", "after tax & 401(k)", { enter: "next" }) +
+          incRow("payNet", PAY_CADENCE_TITLE[inc.payCadence] || "Take-home pay", payNetSubText(person), { enter: "next", wide: salaryMode, subLive: "payNetSub", placeholder: payNetPlaceholderText(person) }) +
+          (salaryMode
+            ? incRow("estTaxPct", "Est. tax & deductions", estTaxSubText(person), { plain: true, suffix: "%", enter: "next", subLive: "estTaxSub", placeholder: String(DEFAULT_EST_TAX_PCT) })
+            : "") +
           (state.avgOpen === pid
             ? (function () {
                 const nums = parseCheckList(state.avgText);
@@ -2938,6 +2995,10 @@
     const hero = live("hero");
     if (hero) { hero.classList.toggle("pos", pos); hero.classList.toggle("neg", !pos); }
     put("gross", grossText(person));
+    put("payNetSub", payNetSubText(person));
+    put("estTaxSub", estTaxSubText(person));
+    const payNetInput = app.querySelector('[data-bind="inc-' + pid + '-payNet"]');
+    if (payNetInput) payNetInput.setAttribute("placeholder", payNetPlaceholderText(person));
     const pb = live("payBreak"); if (pb) pb.innerHTML = paystubBreakdownHTML(person);
     put("heading", totalsHeading(person.name, pid));
 
@@ -3025,7 +3086,7 @@
     if (bind.indexOf("inc-") === 0) {
       const parts = bind.split("-");
       const field = parts.slice(2).join("-");
-      const max = field === "hoursPerWeek" ? 168 : (field === "contrib401kPct" || field === "employerMatchPct") ? 100 : undefined;
+      const max = field === "hoursPerWeek" ? 168 : (field === "contrib401kPct" || field === "employerMatchPct" || field === "estTaxPct") ? 100 : undefined;
       state.people[parts[1]].income[field] = parseNum(raw, 0, max);
       return;
     }
