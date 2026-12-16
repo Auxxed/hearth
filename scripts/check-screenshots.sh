@@ -132,7 +132,7 @@ extract_refs() {
       }
       sub(/[?#].*$/, "", dest)
       if (dest == "") return
-      if (dest ~ /^(https?:|data:|mailto:)/) return
+      if (tolower(dest) ~ /^(https?:|data:|mailto:)/) return
       if (substr(dest, 1, 2) == "//") return
       print dest
     }
@@ -195,7 +195,7 @@ trap 'rm -f "$list" "$found"' EXIT
 git ls-files > "$list"
 while IFS= read -r md; do
   case "$md" in
-    *.md) ;;
+    *.[Mm][Dd]) ;;
     *) continue ;;
   esac
   extract_refs "$md" > "$found"
