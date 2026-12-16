@@ -423,3 +423,94 @@ test("ledgers saved before salary mode load as hourly and keep their numbers", (
   assert.equal(legacy.people.partner.income.payNet, 600)
   assert.equal(H.yearly401kParts(legacy.people.you).emp, 21 * 40 * 52 * 0.1)
 })
+
+test("salary mode estimates take-home from salary + tax % when payNet is blank, and yields to actual payNet", () => {
+  const est = incomePerson({
+    payBasis: "salary",
+    annualSalary: 58000,
+    payCadence: "biweekly",
+    payNet: null,
+    contrib401kPct: 6,
+    employerMatchPct: 3,
+    supplementalMonthly: 200,
+  })
+  assert.equal(H.isEstimatedSalary(est), true)
+  assert.equal(H.effectiveEstTaxPct(est), 22)
+  // 58000 * (100 - 22 - 6) / 100 = 41760 / yr = 3480 / mo, plus 200 side income.
+  assert.equal(H.personYearlyIncome(est), 41760 + 2400)
+  assert.equal(H.personMonthlyIncome(est), 3480 + 200)
+  assert.match(H.grossText(est), /Est\. take-home \$3,480 \/ mo \(22% tax\)/)
+  const stub = H.paystubBreakdownHTML(est)
+  assert.match(stub, /Estimated paystub/)
+  assert.match(stub, /Est\. net \$1,606\.15 \(72%\)/)
+
+  // Custom estTaxPct updates estimate; 0% is preserved and not coerced to default 22%.
+  est.income.estTaxPct = 18
+  assert.equal(H.effectiveEstTaxPct(est), 18)
+  assert.ok(Math.abs(H.personYearlyIncome(est) - (58000 * 0.76 + 2400)) < 1e-6)
+  est.income.estTaxPct = 0
+  assert.equal(H.effectiveEstTaxPct(est), 0)
+  assert.ok(Math.abs(H.personYearlyIncome(est) - (58000 * 0.94 + 2400)) < 1e-6)
+
+  // Tax + 401(k) over 100% never produces negative take-home.
+  est.income.estTaxPct = 80
+  est.income.contrib401kPct = 30
+  assert.equal(H.personYearlyIncome(est), 2400)
+
+  // Entering an actual payNet overrides the estimate immediately.
+  est.income.estTaxPct = 22
+  est.income.contrib401kPct = 6
+  est.income.payNet = 1700
+  assert.equal(H.isEstimatedSalary(est), false)
+  assert.equal(H.personYearlyIncome(est), 1700 * 26 + 2400)
+  assert.doesNotMatch(H.grossText(est), /Est\. take-home/)
+  assert.match(H.paystubBreakdownHTML(est), /Paystub breakdown/)
+
+  // Clearing payNet to 0 or null returns to estimating from salary.
+  est.income.payNet = 0
+  assert.equal(H.isEstimatedSalary(est), true)
+  assert.equal(H.personMonthlyIncome(est), 3480 + 200)
+
+  // Switching back to hourly never estimates from annualSalary.
+  est.income.payBasis = "hourly"
+  assert.equal(H.isEstimatedSalary(est), false)
+  assert.equal(H.personMonthlyIncome(est), 200)
+  est.income.payBasis = "salary"
+
+  // Sanitization clamps estTaxPct and keeps null for invalid inputs; share link round-trips estTaxPct (including 0).
+  for (const bad of [null, undefined, "", "  ", false, true, NaN, Infinity]) {
+    const c = H.cleanPerson({ income: { payBasis: "salary", annualSalary: 60000, estTaxPct: bad } }, "partner")
+    assert.equal(c.income.estTaxPct, null)
+    assert.equal(H.effectiveEstTaxPct(c), 22)
+  }
+  assert.equal(H.cleanPerson({ income: { estTaxPct: -10 } }, "partner").income.estTaxPct, 0)
+  assert.equal(H.cleanPerson({ income: { estTaxPct: 140 } }, "partner").income.estTaxPct, 100)
+
+  const fresh = H.defaultLedger()
+  const you = H.cleanPerson(incomePerson({ payBasis: "hourly", payCadence: "weekly", payNet: 800 }), "you")
+  const partner = H.cleanPerson(incomePerson({ payBasis: "salary", annualSalary: 60000, estTaxPct: 20, contrib401kPct: 5, payNet: null }), "partner")
+  H.state.people = { you, partner }
+  H.state.items = [{ id: "i1", kind: "expense", name: "Rent", amount: 2000, cadence: "monthly", owner: "you", category: "housing", note: "", dueDay: 1, paid: false }]
+  H.state.future = fresh.future
+  H.state.settings = Object.assign({}, fresh.settings, { split: "income" })
+  const sum = H.summarize()
+  // Partner estimated monthly: 60000 * 0.75 / 12 = 3750
+  assert.ok(Math.abs(sum.people.partner.incomeMonthly - 3750) < 1e-6)
+  assert.equal(sum.split.needsIncome, false)
+  assert.ok(sum.split.fairPartner > 0)
+
+  const shared = H.decodeShare(H.encodeShare({
+    v: 10,
+    people: {
+      you,
+      partner: H.cleanPerson(incomePerson({ payBasis: "salary", annualSalary: 60000, estTaxPct: 0, payNet: null }), "partner"),
+    },
+    items: [],
+    future: fresh.future,
+    settings: fresh.settings,
+  }))
+  assert.equal(shared.people.partner.income.estTaxPct, 0)
+  assert.equal(H.effectiveEstTaxPct(shared.people.partner), 0)
+  assert.equal(H.personMonthlyIncome(shared.people.partner), 5000)
+})
+
