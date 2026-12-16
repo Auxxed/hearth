@@ -154,3 +154,272 @@ test("encodeShare / decodeShare round-trips arbitrary Unicode ledgers", () => {
   assert.equal(round.items[0].name, "Rent (Apt #4B) — café")
   assert.equal(round.items[0].amount, 2450.5)
 })
+
+function incomePerson(over) {
+  return {
+    id: "partner",
+    name: "Partner",
+    income: Object.assign({
+      payBasis: "hourly",
+      hourlyWage: null,
+      hoursPerWeek: null,
+      annualSalary: null,
+      payCadence: "biweekly",
+      payNet: null,
+      contrib401kPct: null,
+      employerMatchPct: null,
+      supplementalMonthly: null,
+    }, over),
+  }
+}
+
+test("salary mode 401(k) and per-check gross use annual salary, and take-home does not", () => {
+  const wage = 19.75
+  const hours = 37.5
+  const salary = 52345.67
+  const contrib = 6.5
+  const match = 3.25
+  const salaried = incomePerson({
+    payBasis: "salary",
+    hourlyWage: wage,
+    hoursPerWeek: hours,
+    annualSalary: salary,
+    payCadence: "biweekly",
+    payNet: 1650.4,
+    contrib401kPct: contrib,
+    employerMatchPct: match,
+    supplementalMonthly: 125,
+  })
+  const k = H.yearly401kParts(salaried)
+  assert.equal(k.emp, salary * (contrib / 100))
+  assert.equal(k.match, salary * (match / 100))
+  assert.equal(k.total, k.emp + k.match)
+  assert.equal(H.grossYearly(salaried), salary)
+  assert.equal(H.periodGross(salaried), salary / 26)
+  // Take-home is still net × pay periods, plus side income. The salary is not added in.
+  const takeHomeYear = 1650.4 * 26 + 125 * 12
+  assert.equal(H.personYearlyIncome(salaried), takeHomeYear)
+  assert.equal(H.personMonthlyIncome(salaried), (1650.4 * 26) / 12 + 125)
+
+  const even = incomePerson({
+    payBasis: "salary",
+    annualSalary: 54600,
+    payCadence: "biweekly",
+    payNet: 1600,
+    contrib401kPct: 10,
+    employerMatchPct: 4,
+  })
+  assert.equal(H.yearly401kParts(even).emp, 5460)
+  assert.equal(H.yearly401kParts(even).match, 2184)
+  assert.equal(H.periodGross(even), 2100)
+
+  const matchOnly = incomePerson({
+    payBasis: "salary",
+    annualSalary: 48000,
+    payCadence: "monthly",
+    contrib401kPct: 0,
+    employerMatchPct: 4,
+  })
+  assert.equal(H.yearly401kParts(matchOnly).emp, 0)
+  assert.equal(H.yearly401kParts(matchOnly).match, 1920)
+  assert.equal(H.periodGross(matchOnly), 4000)
+
+  for (const missing of [null, 0, -1, "", "  ", false, Infinity]) {
+    const empty = incomePerson({
+      payBasis: "salary",
+      annualSalary: missing,
+      hourlyWage: 40,
+      hoursPerWeek: 40,
+      contrib401kPct: 10,
+      employerMatchPct: 10,
+    })
+    const cleaned = H.cleanPerson(empty, "partner")
+    assert.equal(cleaned.income.payBasis, "salary")
+    assert.equal(H.yearly401kParts(cleaned).total, 0)
+    assert.equal(H.grossYearly(cleaned), null)
+    assert.equal(H.periodGross(cleaned), null)
+  }
+
+  const hourly = incomePerson({
+    payBasis: "hourly",
+    hourlyWage: wage,
+    hoursPerWeek: hours,
+    annualSalary: 999999,
+    payCadence: "biweekly",
+    payNet: 1650.4,
+    contrib401kPct: contrib,
+    employerMatchPct: match,
+    supplementalMonthly: 125,
+  })
+  const hk = H.yearly401kParts(hourly)
+  const weekly = wage * hours
+  assert.equal(hk.emp, weekly * 52 * (contrib / 100))
+  assert.equal(hk.match, weekly * 52 * (match / 100))
+  assert.equal(H.grossYearly(hourly), weekly * 52)
+  assert.equal(H.periodGross(hourly), (weekly * 52) / 26)
+  assert.equal(H.personMonthlyIncome(hourly), H.personMonthlyIncome(salaried))
+
+  // Flipping the basis keeps both sets of numbers and only changes which gross is used.
+  salaried.income.payBasis = "hourly"
+  assert.equal(salaried.income.annualSalary, salary)
+  assert.equal(salaried.income.hourlyWage, wage)
+  assert.equal(salaried.income.hoursPerWeek, hours)
+  assert.equal(H.yearly401kParts(salaried).emp, weekly * 52 * (contrib / 100))
+  salaried.income.payBasis = "salary"
+  assert.equal(H.yearly401kParts(salaried).emp, salary * (contrib / 100))
+  assert.equal(H.personYearlyIncome(salaried), takeHomeYear)
+
+  const you = incomePerson({
+    payBasis: "hourly",
+    hourlyWage: 20,
+    hoursPerWeek: 40,
+    annualSalary: 200000,
+    payCadence: "weekly",
+    payNet: 700,
+    contrib401kPct: 5,
+    employerMatchPct: 0,
+  })
+  you.id = "you"
+  assert.equal(H.personMonthlyIncome(you) + H.personMonthlyIncome(salaried), (700 * 52) / 12 + (1650.4 * 26) / 12 + 125)
+  assert.equal(H.yearly401kParts(you).total, 20 * 40 * 52 * 0.05)
+  assert.notEqual(H.yearly401kParts(you).total, 200000 * 0.05)
+
+  assert.equal(H.periodGross(incomePerson({ payBasis: "salary", annualSalary: 60000, payCadence: "semimonthly" })), 2500)
+  assert.equal(H.periodGross(incomePerson({ payBasis: "salary", annualSalary: 52000, payCadence: "weekly" })), 1000)
+
+  const fresh = H.defaultLedger()
+  H.state.people = { you: H.cleanPerson(you, "you"), partner: H.cleanPerson(salaried, "partner") }
+  H.state.items = []
+  H.state.future = fresh.future
+  H.state.settings = fresh.settings
+  const sum = H.summarize()
+  const expK = 20 * 40 * 52 * 0.05 + salary * ((contrib + match) / 100)
+  assert.ok(Math.abs(sum.household.yearly401k - expK) < 1e-6)
+  assert.ok(Math.abs(sum.future.monthly401k - expK / 12) < 1e-6)
+  assert.ok(Math.abs(sum.household.incomeMonthly - ((700 * 52) / 12 + (1650.4 * 26) / 12 + 125)) < 1e-6)
+
+  const shared = H.decodeShare(H.encodeShare({
+    v: 9,
+    people: { you: H.cleanPerson(you, "you"), partner: H.cleanPerson(salaried, "partner") },
+    items: [],
+    future: fresh.future,
+    settings: fresh.settings,
+  }))
+  assert.equal(shared.people.partner.income.payBasis, "salary")
+  assert.equal(shared.people.partner.income.annualSalary, salary)
+  assert.equal(shared.people.partner.income.hourlyWage, wage)
+  assert.equal(shared.people.partner.income.hoursPerWeek, hours)
+  assert.equal(shared.people.partner.income.payNet, 1650.4)
+  assert.equal(shared.people.you.income.payBasis, "hourly")
+  assert.equal(shared.people.you.income.annualSalary, 200000)
+  assert.equal(H.yearly401kParts(shared.people.partner).emp, salary * (contrib / 100))
+})
+
+test("ledgers saved before salary mode load as hourly and keep their numbers", () => {
+  const old = {
+    v: 8,
+    people: {
+      you: {
+        name: "You",
+        income: {
+          hourlyWage: 22.5,
+          hoursPerWeek: 38,
+          payCadence: "biweekly",
+          payNet: 1400.25,
+          contrib401kPct: 5,
+          employerMatchPct: 2.5,
+          supplementalMonthly: 50,
+        },
+      },
+      partner: {
+        name: "Jordan",
+        income: {
+          hourlyWage: 18,
+          hoursPerWeek: 20,
+          payCadence: "monthly",
+          payNet: 900,
+        },
+      },
+    },
+    items: [],
+    settings: { split: "income", customSplitYou: 60 },
+  }
+  const loaded = H.fromStored(JSON.parse(JSON.stringify(old)))
+  assert.equal(loaded.people.you.income.payBasis, "hourly")
+  assert.equal(loaded.people.you.income.annualSalary, null)
+  assert.equal(loaded.people.you.income.hourlyWage, 22.5)
+  assert.equal(loaded.people.you.income.hoursPerWeek, 38)
+  assert.equal(loaded.people.you.income.payCadence, "biweekly")
+  assert.equal(loaded.people.you.income.payNet, 1400.25)
+  assert.equal(loaded.people.you.income.contrib401kPct, 5)
+  assert.equal(loaded.people.you.income.employerMatchPct, 2.5)
+  assert.equal(loaded.people.you.income.supplementalMonthly, 50)
+  assert.equal(loaded.people.partner.income.payBasis, "hourly")
+  assert.equal(loaded.people.partner.income.annualSalary, null)
+  assert.equal(loaded.people.partner.income.hourlyWage, 18)
+  assert.equal(loaded.people.partner.income.hoursPerWeek, 20)
+  assert.equal(loaded.people.partner.income.payNet, 900)
+  assert.equal(loaded.people.partner.name, "Jordan")
+  assert.equal(loaded.settings.split, "income")
+  const weekly = 22.5 * 38
+  assert.equal(H.yearly401kParts(loaded.people.you).emp, weekly * 52 * 0.05)
+  assert.equal(H.yearly401kParts(loaded.people.you).match, weekly * 52 * 0.025)
+  assert.equal(H.grossYearly(loaded.people.you), weekly * 52)
+  assert.equal(H.periodGross(loaded.people.you), (weekly * 52) / 26)
+  assert.equal(H.personMonthlyIncome(loaded.people.you), (1400.25 * 26) / 12 + 50)
+  assert.equal(H.yearly401kParts(loaded.people.partner).total, 0)
+
+  const fromLink = H.decodeShare(H.encodeShare(old))
+  assert.equal(fromLink.people.you.income.payBasis, "hourly")
+  assert.equal(fromLink.people.you.income.annualSalary, null)
+  assert.equal(fromLink.people.you.income.hourlyWage, 22.5)
+  assert.equal(fromLink.people.you.income.payNet, 1400.25)
+  assert.equal(fromLink.people.partner.income.payNet, 900)
+  assert.equal(H.yearly401kParts(fromLink.people.you).emp, weekly * 52 * 0.05)
+
+  const messy = H.cleanPerson({
+    name: "Jordan",
+    income: {
+      payBasis: "Salary",
+      hourlyWage: "18.50",
+      hoursPerWeek: 32,
+      annualSalary: "  48000.50 ",
+      payCadence: "biweekly",
+      payNet: "$1,450.33",
+      contrib401kPct: 5,
+      employerMatchPct: true,
+      supplementalMonthly: "",
+    },
+  }, "partner")
+  assert.equal(messy.income.payBasis, "hourly")
+  assert.equal(messy.income.hourlyWage, 18.5)
+  assert.equal(messy.income.hoursPerWeek, 32)
+  assert.equal(messy.income.annualSalary, 48000.5)
+  // payNet is sanitized with Number(), which does not accept a currency string. Same as before.
+  assert.equal(messy.income.payNet, null)
+  assert.equal(messy.income.employerMatchPct, null)
+  assert.equal(messy.income.supplementalMonthly, null)
+  messy.income.payBasis = "salary"
+  const kept = H.cleanPerson(messy, "partner")
+  assert.equal(kept.income.payBasis, "salary")
+  assert.equal(kept.income.hourlyWage, 18.5)
+  assert.equal(kept.income.hoursPerWeek, 32)
+  assert.equal(kept.income.annualSalary, 48000.5)
+  assert.equal(H.yearly401kParts(kept).emp, 48000.5 * 0.05)
+
+  const legacy = H.fromLegacy({
+    people: [
+      { id: "p1", name: "You", income: { hourlyWage: 21, hoursPerWeek: 40, weeklyNet: 700, contrib401k: 10, supplementalMonthly: 0 } },
+      { id: "p2", name: "Partner", income: { hourlyWage: 19, hoursPerWeek: 35, weeklyNet: 600, supplementalMonthly: 50 } },
+    ],
+    expenses: [],
+    subscriptions: [],
+  })
+  assert.equal(legacy.people.you.income.payBasis, "hourly")
+  assert.equal(legacy.people.you.income.annualSalary, null)
+  assert.equal(legacy.people.you.income.hourlyWage, 21)
+  assert.equal(legacy.people.you.income.payNet, 700)
+  assert.equal(legacy.people.partner.income.payBasis, "hourly")
+  assert.equal(legacy.people.partner.income.payNet, 600)
+  assert.equal(H.yearly401kParts(legacy.people.you).emp, 21 * 40 * 52 * 0.1)
+})

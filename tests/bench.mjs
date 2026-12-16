@@ -14,7 +14,7 @@ export function loadHearth() {
     globalThis.__HEARTH__ = {
       state, defaultLedger, cleanSettings, cleanPerson, cleanItems, cleanAccount, cleanFuture,
       fromStored, fromLegacy, encodeShare, decodeShare, fmt, fmtCompact, fmtShortK, ordinal,
-      pctPair, monthlyOf, personMonthlyIncome, personYearlyIncome, yearly401kParts, parseCheckList,
+      pctPair, monthlyOf, personMonthlyIncome, personYearlyIncome, grossYearly, periodGross, yearly401kParts, parseCheckList,
       fieldText, parseNum, futureValue, simulateDebtPayoff, goalETA, summarize, numOrNull, clamp
     };
   `
@@ -83,7 +83,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   H.state.items = ledger.items
   bench("summarize(107 items)", () => H.summarize(), 3000)
 
-  const data = { v: 8, people: ledger.people, items: ledger.items, future: ledger.future, settings: ledger.settings }
+  const data = { v: 9, people: ledger.people, items: ledger.items, future: ledger.future, settings: ledger.settings }
   const enc = H.encodeShare(data)
   bench("encodeShare(107 items)", () => H.encodeShare(data), 1500)
   bench("decodeShare(107 items)", () => H.decodeShare(enc), 1500)
