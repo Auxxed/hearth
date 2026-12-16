@@ -158,7 +158,7 @@ test("encodeShare / decodeShare round-trips arbitrary Unicode ledgers", () => {
 function incomePerson(over) {
   return {
     id: "partner",
-    name: "Delsin",
+    name: "Partner",
     income: Object.assign({
       payBasis: "hourly",
       hourlyWage: null,
@@ -284,7 +284,20 @@ test("salary mode 401(k) and per-check gross use annual salary, and take-home do
   assert.equal(H.yearly401kParts(you).total, 20 * 40 * 52 * 0.05)
   assert.notEqual(H.yearly401kParts(you).total, 200000 * 0.05)
 
+  assert.equal(H.periodGross(incomePerson({ payBasis: "salary", annualSalary: 60000, payCadence: "semimonthly" })), 2500)
+  assert.equal(H.periodGross(incomePerson({ payBasis: "salary", annualSalary: 52000, payCadence: "weekly" })), 1000)
+
   const fresh = H.defaultLedger()
+  H.state.people = { you: H.cleanPerson(you, "you"), partner: H.cleanPerson(salaried, "partner") }
+  H.state.items = []
+  H.state.future = fresh.future
+  H.state.settings = fresh.settings
+  const sum = H.summarize()
+  const expK = 20 * 40 * 52 * 0.05 + salary * ((contrib + match) / 100)
+  assert.ok(Math.abs(sum.household.yearly401k - expK) < 1e-6)
+  assert.ok(Math.abs(sum.future.monthly401k - expK / 12) < 1e-6)
+  assert.ok(Math.abs(sum.household.incomeMonthly - ((700 * 52) / 12 + (1650.4 * 26) / 12 + 125)) < 1e-6)
+
   const shared = H.decodeShare(H.encodeShare({
     v: 9,
     people: { you: H.cleanPerson(you, "you"), partner: H.cleanPerson(salaried, "partner") },
@@ -319,7 +332,7 @@ test("ledgers saved before salary mode load as hourly and keep their numbers", (
         },
       },
       partner: {
-        name: "Delsin",
+        name: "Jordan",
         income: {
           hourlyWage: 18,
           hoursPerWeek: 20,
@@ -346,7 +359,7 @@ test("ledgers saved before salary mode load as hourly and keep their numbers", (
   assert.equal(loaded.people.partner.income.hourlyWage, 18)
   assert.equal(loaded.people.partner.income.hoursPerWeek, 20)
   assert.equal(loaded.people.partner.income.payNet, 900)
-  assert.equal(loaded.people.partner.name, "Delsin")
+  assert.equal(loaded.people.partner.name, "Jordan")
   assert.equal(loaded.settings.split, "income")
   const weekly = 22.5 * 38
   assert.equal(H.yearly401kParts(loaded.people.you).emp, weekly * 52 * 0.05)
@@ -365,7 +378,7 @@ test("ledgers saved before salary mode load as hourly and keep their numbers", (
   assert.equal(H.yearly401kParts(fromLink.people.you).emp, weekly * 52 * 0.05)
 
   const messy = H.cleanPerson({
-    name: "Delsin",
+    name: "Jordan",
     income: {
       payBasis: "Salary",
       hourlyWage: "18.50",

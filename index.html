@@ -1537,33 +1537,18 @@
     return weekly === null ? null : weekly * 52;
   }
   function periodGross(person) {
-    const inc = person && person.income;
-    if (!inc) return null;
-    const periods = PAY_CADENCE_PERIODS[inc.payCadence] || 52;
-    if (inc.payBasis === "salary") {
-      const yearly = grossYearly(person);
-      return yearly === null ? null : yearly / periods;
-    }
-    const weekly = grossWeekly(person);
-    if (weekly === null) return null;
-    return (weekly * 52) / periods;
+    const yearly = grossYearly(person);
+    if (yearly === null) return null;
+    const periods = PAY_CADENCE_PERIODS[person.income.payCadence] || 52;
+    return yearly / periods;
   }
   function yearly401kParts(person) {
-    const inc = person && person.income;
-    if (!inc) return { emp: 0, match: 0, total: 0 };
-    const empPct = posNum(inc.contrib401kPct, 100);
-    const matchPct = posNum(inc.employerMatchPct, 100);
-    if (inc.payBasis === "salary") {
-      const salary = numOrNull(inc.annualSalary, 0);
-      if (!(salary > 0)) return { emp: 0, match: 0, total: 0 };
-      const emp = salary * (empPct / 100);
-      const match = salary * (matchPct / 100);
-      return { emp: emp, match: match, total: emp + match };
-    }
-    const gross = grossWeekly(person);
-    if (gross === null) return { emp: 0, match: 0, total: 0 };
-    const emp = gross * 52 * (empPct / 100);
-    const match = gross * 52 * (matchPct / 100);
+    const yearly = grossYearly(person);
+    if (yearly === null) return { emp: 0, match: 0, total: 0 };
+    const empPct = posNum(person.income.contrib401kPct, 100);
+    const matchPct = posNum(person.income.employerMatchPct, 100);
+    const emp = yearly * (empPct / 100);
+    const match = yearly * (matchPct / 100);
     return { emp: emp, match: match, total: emp + match };
   }
   function incomeFieldOrder(person) {
@@ -2370,8 +2355,8 @@
     const k = yearly401kParts(person);
     const parts = [];
     if (person.income.payBasis === "salary") {
-      const salary = numOrNull(person.income.annualSalary, 0);
-      if (salary > 0) parts.push("Gross " + fmtCompact(salary) + " / yr");
+      const salary = grossYearly(person);
+      if (salary !== null) parts.push("Gross " + fmtCompact(salary) + " / yr");
     } else {
       const gross = grossWeekly(person);
       if (gross !== null) parts.push("Gross " + fmt(gross) + " / wk");
