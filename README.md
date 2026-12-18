@@ -49,6 +49,7 @@ To keep a copy, scroll to the bottom of the page:
 ## What you can do with it
 
 - Split rent, utilities, and groceries, and see who is covering more of the house. Leave bills on whoever pays them, split 50/50, split by take-home, or set your own percent.
+- Enter each person's pay as an hourly wage and hours, or as an annual salary. Leave the paycheck blank and Hearth estimates take-home from the salary.
 - Keep personal costs (phone, car, insurance) and subscriptions out of that split. They still count in that person's own net.
 - On Future, jot down cash, retirement accounts, and debts for each person, plus shared savings goals. If you add a loan with a balance, an APR, and a minimum payment, you can compare avalanche and snowball payoff.
 - The four starter goals (emergency fund, house down payment, wedding, family) are placeholders. Rename them, change the amounts, or delete them.
